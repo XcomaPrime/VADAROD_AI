@@ -1,0 +1,20 @@
+.clarification-options {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+}
+
+.clarification-button {
+  background: #eef1ff;
+  border: 1px solid #ccd2ff;
+  color: #3443dd;
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+  transition: all 0.2s;
+}
+
+.clarification-button:hover {
+  background: #dfe4ff;
+}

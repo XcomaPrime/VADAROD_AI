@@ -1,0 +1,21 @@
+.json-node {
+  cursor: pointer;
+  user-select: none;
+}
+
+.json-key {
+  font-weight: 600;
+}
+
+.json-value {
+  color: #333;
+}
+
+.json-toggle {
+  margin-right: 6px;
+  font-size: 10px;
+}
+
+.json-children {
+  margin-left: 12px;
+}

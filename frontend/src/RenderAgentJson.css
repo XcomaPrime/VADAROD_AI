@@ -1,0 +1,32 @@
+
+.agent-json-card h3 {
+  margin-top: 0;
+}
+
+.agent-json-card ul {
+  list-style: none;
+  padding: 0;
+}
+
+.agent-json-card li {
+  display: flex;
+  gap: 6px;
+  padding: 4px 0;
+}
+
+.param-key {
+  font-weight: 600;
+  color: #555;
+}
+
+.param-value {
+  color: #000;
+}
+
+.missing-field {
+  background: #ffeaa7;
+  padding: 2px 6px;
+  border-radius: 4px;
+}
+
+

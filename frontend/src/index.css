@@ -1,0 +1,19 @@
+
+code {
+  font-family: source-code-pro, Menlo, Monaco, Consolas, "Courier New", monospace;
+}
+
+/* -----------------------------------------
+   Контейнеры
+----------------------------------------- */
+body section,
+#root {
+  height: 100vh;
+  width: 100%;
+  overflow: hidden;
+}
+
+/* -webkit => Chrome, Safari */
+/* -moz => Firefox */
+/* -o => Opera */
+/* -ms => Internet Explorer */

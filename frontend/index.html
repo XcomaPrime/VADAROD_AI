@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+  <head>
+    <meta charset="UTF-8" />
+    <meta http-equiv="X-UA-Compatible" content="IE=edge">
+    <meta http-equiv="Content-Language" content="ru" />
+    <meta content="notranslate" name="google" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover">
+    
+    <meta
+        http-equiv="Content-Security-Policy"
+        content="
+            default-src 'self';
+            script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval';
+            style-src 'self' 'unsafe-inline';
+            connect-src 'self' blob: http://127.0.0.1:8000;
+            img-src 'self' data: blob: https:;
+            font-src 'self' data:;
+            worker-src 'self' blob:;
+            frame-src 'self';
+            object-src 'none';
+            base-uri 'self';
+        " 
+    />
+
+    <!-- Улучшение SEO -->
+    <meta name="robots" content="index,follow">
+    <meta name="theme-color" content="#1a1c1f" media="(prefers-color-scheme: dark)">
+    <meta name="theme-color" content="#f7f7f9" media="(prefers-color-scheme: light)">
+
+    <!-- Предотвращение транскодирования -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-title" content="VTB Online" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="application-name" content="СДБО Админ" />
+    <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
+    <meta name="description" content="СДБО - Система управления настройками">
+
+    <!-- Preload критических ресурсов -->
+    <!-- <link rel="preload" href="/fonts/VTB_Normal.woff2" as="font" type="font/woff2" crossorigin="anonymous"> -->
+    <!-- <link rel="preload" as="image" href="/icons/logo.png" fetchpriority="high"
+        imagesrcset="/icons/logo-150.png 1x, /icons/logo-360.png 2x" /> -->
+
+    <!-- Preload critical resources -->
+    <!-- <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="dns-prefetch" href="https://fonts.googleapis.com"> -->
+    
+    <!-- Preload main CSS -->
+    <!-- <link rel="preload" href="/src/styles/index.css" as="style">
+    <link rel="preload" href="/src/styles/normalize.css" as="style"> -->
+
+    <!-- <link rel="manifest" href="/manifest.webmanifest"> -->
+
+    <!-- Favicon и иконки -->
+    <!-- <link rel="icon" href="/icons/favicon.svg" type="image/svg+xml">
+    <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png">
+    <link rel="mask-icon" href="/icons/safari-pinned-tab.svg" color="#1a1c1f"> -->
+
+    <title> СДБО Админ </title>
+    
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+
+      html {
+        -webkit-text-size-adjust: 100%;
+        text-size-adjust: 100%;
+      }
+      
+      body { 
+        margin: 0;
+        overflow-x: hidden;
+        height: 100svh;
+        width: 100%;
+        position: fixed;
+        color: white;
+        background-color: black;
+      }
+
+      #root { 
+        min-height: 100vh;
+        isolation: isolate;
+      }
+    </style>
+
+    <script>
+      // Минимальная инициализация темы
+      (function () {
+          'use strict';
+          try {
+          //   const savedTheme = localStorage.getItem('vtbTheme');
+          // const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+          // const theme = savedTheme && savedTheme !== 'native' ? savedTheme : (prefersDark ? 'dark' : 'light');
+          // document.documentElement.classList.add(theme);
+          // document.documentElement.style.backgroundColor = theme === 'dark' ? '#1a1c1f' : '#f7f7f9';
+              const isDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+              document.documentElement.style.backgroundColor = isDark ? '#1a1c1f' : '#f7f7f9';
+              document.documentElement.classList.add(isDark ? 'dark' : 'light');
+          } catch (e) {
+              console.warn('Theme init failed');
+          }
+      })();
+    </script>
+  </head>
+
+  <body>
+    <noscript>You need to enable JavaScript to run this app.</noscript>
+
+    <div id="root" role="main" aria-label="СДБО Админ"></div>
+<!-- 
+    <script>
+      const getTheme = () => {
+        const theme = localStorage.getItem('vtbTheme');
+        const themeMedia = window.matchMedia('(prefers-color-scheme: dark)').matches;
+
+        if (!theme || theme === 'native') {
+          return themeMedia ? 'dark' : 'light'
+        } else {
+          return theme
+        }
+      }
+    </script> -->
+    <script type="module" src="/src/main.tsx" defer></script>
+  </body>
+</html>

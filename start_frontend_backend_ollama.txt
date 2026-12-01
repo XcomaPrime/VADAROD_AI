@@ -1,0 +1,60 @@
+# start frontend
+
+npm run dev or (build) or (preview)
+
+
+
+# start backend server
+
+	#only for if the awq model want to install
+	# create environment for run awq model with python 3.11
+	python -m venv venv
+	venv\Scripts\activate
+	python -m pip install --upgrade pip setuptools wheel
+	pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cpu
+	pip install autoawq
+	
+	# the same for linux ubuntu
+	sudo apt update
+	sudo apt install python3.11 python3.11-venv python3-pip
+	python3.11 -m venv venv
+	source venv/bin/activate
+	pip install --upgrade pip
+	pip install torch autoawq
+
+	
+pip install -r requirements.txt
+uvicorn app.main:app --host 0.0.0.0 --port 8000 --reload
+
+
+
+# do some step if you need download models
+pip install huggingface_hub
+
+# edit file for download neccessary model
+python download_model.py
+
+
+
+# fine-tuned model on CPU with LoRA
+create new env: 
+python -m venv qwen_finetune_env
+source qwen_finetune_env/bin/activate    # Linux/Mac
+# или
+qwen_finetune_env\Scripts\activate       # Windows
+
+pip install transformers datasets peft bitsandbytes accelerate torch
+# if used CPU then don't need insert "bitsandbytes" parameters. Use only for GPU optimization.
+
+
+# prepare dataset (create dataset base on logs and manual datasample)
+python prepare_dataset.py
+
+
+# for trainier models with LoRA
+python -m venv venv && source venv/bin/activate   # Windows: venv\Scripts\activate
+pip install --upgrade pip
+pip install torch accelerate transformers peft datasets evaluate safetensors
+# если используешь bitsandbytes + 4-bit training:
+pip install bitsandbytes
+# если нужен AWQ/autoawq — отдельная ветка (тяжело на CPU)

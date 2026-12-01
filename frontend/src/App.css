@@ -1,0 +1,74 @@
+
+/* -------------------- Светлая тема -------------------- */
+:root {
+  /* Основные цвета */
+  --color-green: #008000;           /* основной зелёный */
+  --color-yellowgreen: #9ACD32;     /* вторичный зелёный / hover */
+
+  /* Нейтральные */
+  --color-background: #ffffff;
+  --color-surface: #F5F5F5;
+  --color-text: #333333;
+  --color-text-muted: #666666;
+
+  /* Акценты */
+  --color-accent-orange: #FFA500;   /* кнопки, предупреждения */
+  --color-accent-blue: #1E90FF;     /* ссылки, интерактивные элементы */
+
+  /* Состояния */
+  --color-green-hover: #006400;
+  --color-yellowgreen-hover: #7CBF00;
+}
+
+/* -------------------- Тёмная тема -------------------- */
+[data-theme="dark"] {
+  --color-green: #00FF00;
+  --color-yellowgreen: #ADFF2F;
+
+  --color-background: #1A1C1F;
+  --color-surface: #2A2C30;
+  --color-text: #E0E0E0;
+  --color-text-muted: #AAAAAA;
+
+  --color-accent-orange: #FFB84D;
+  --color-accent-blue: #1E90FF;
+
+  --color-green-hover: #00CC00;
+  --color-yellowgreen-hover: #9ACD32;
+}
+
+/* -------------------- Пример использования -------------------- */
+body {
+  background-color: var(--color-background);
+  color: var(--color-text);
+  font-family: Arial, sans-serif;
+}
+
+button.primary {
+  background-color: var(--color-green);
+  color: white;
+}
+
+button.primary:hover {
+  background-color: var(--color-green-hover);
+}
+
+button.secondary {
+  background-color: var(--color-yellowgreen);
+  color: white;
+}
+
+button.secondary:hover {
+  background-color: var(--color-yellowgreen-hover);
+}
+
+a {
+  color: var(--color-accent-blue);
+}
+
+.alert {
+  background-color: var(--color-accent-orange);
+  color: white;
+  padding: 10px;
+  border-radius: 5px;
+}

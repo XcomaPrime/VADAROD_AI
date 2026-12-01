@@ -1,0 +1,41 @@
+:root {
+  --color-primary: #1890ff;
+  --color-background-light: #ffffff;
+  --color-background-dark: #141414;
+  --color-text-light: #000000;
+  --color-text-dark: #ffffff;
+  --color-border-light: #d9d9d9;
+  --color-border-dark: #434343;
+
+  --primary: #1890ff;
+  --bg-light: #ffffff;
+  --bg-dark: #141414;
+  --text-light: #000000;
+  --text-dark: #ffffff;
+  --border-light: #d9d9d9;
+  --border-dark: #434343;
+}
+
+:root {
+  color-scheme: light dark;
+  color: rgba(255, 255, 255, 0.87);
+  background-color: var(--bg-dark);
+
+  font-synthesis: none;
+  text-rendering: optimizeLegibility;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+/* -----------------------------------------
+   Темы light/dark
+----------------------------------------- */
+:root[data-theme="light"] body {
+  background-color: var(--bg-light);
+  color: var(--text-light);
+}
+
+:root[data-theme="dark"] body {
+  background-color: var(--bg-dark);
+  color: var(--text-dark);
+}
