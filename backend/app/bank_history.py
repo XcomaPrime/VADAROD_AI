@@ -33,7 +33,7 @@ MONTH_TOKEN = re.compile(rf"\b({'|'.join(MONTHS)})[а-яё]*\s+(\d{{4}})\b")
 GENERAL_SEARCH_WORD = re.compile(
     r"(?:найд\w*|найти|ищ\w*|отыщ\w*|покаж\w*|показать|последн\w*|исполненн\w*|"
     r"прошл\w*|банковск\w*|плат[её]ж\w*|операци\w*|транзакци\w*|перевод\w*|истори\w*|"
-    r"пожалуйста|все|всю|мой|мои|мою|мне|за|с|по|до|в|на|от|года|г)"
+    r"пожалуйста|все|всю|весь|мой|мои|мою|мне|за|с|по|до|в|на|от|год|года|г)"
 )
 
 
@@ -287,7 +287,10 @@ async def respond_to_search(prompt: str, request: Request, session_id: UUID | No
     if not matches:
         audit("bank.search.result", resultCount=0)
         remember(session_id, replace(search, document_ids=(), matching_document_ids=(), selected_document_id=None))
-        return finish("Исполненные платежи не найдены. Уточните контрагента или измените период.",
+        next_step = "Измените период поиска." if (search.start or search.end) and not search.unps else (
+            "Уточните контрагента или измените период."
+        )
+        return finish(f"Исполненные платежи не найдены. {next_step}",
                       "API истории ответил успешно, но ни один исполненный документ не подошёл по фильтрам запроса.")
     matches.sort(key=lambda document: (execution_time(document), document["id"]), reverse=True)
     if search.latest or len(matches) == 1:
@@ -295,8 +298,14 @@ async def respond_to_search(prompt: str, request: Request, session_id: UUID | No
         remember(session_id, replace(search, document_ids=(), selected_document_id=matches[0]["id"],
                                      matching_document_ids=(matches[0]["id"],)))
         rule = "выбрал наиболее позднюю по времени исполнения" if search.latest else "выбрал по заданным параметрам"
-        return finish(format_payment(matches[0]), f"Запросил исполненные документы демо-клиента и {rule} запись.\n"
-                      + format_payment(matches[0]))
+        result = format_payment(matches[0])
+        amount = attributes(matches[0])["COMMON_COLUMNS_AMOUNT"].replace(".", ",")
+        remember_reason(
+            session_id, f"Запросил исполненные документы демо-клиента и {rule} запись.\n{result}",
+            topic="payment",
+            amount_source=f"Сумма {amount} BYN получена из документа №{matches[0]['id']} через {SOURCE}.",
+        )
+        return result
 
     choices = matches[:5]
     audit("bank.search.result", resultCount=len(matches))

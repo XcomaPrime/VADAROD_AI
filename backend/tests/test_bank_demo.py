@@ -15,6 +15,19 @@ from fastapi.testclient import TestClient
 
 
 class BankDemoTest(unittest.TestCase):
+    def test_forecast_rejects_reversed_model_direction(self):
+        from app.agent.bank_tools import ForecastOperation, IntentDecision
+
+        decision = IntentDecision(intent="forecast_balance", operations=[
+            ForecastOperation(direction="income", amount="21000", day="завтра"),
+            ForecastOperation(direction="expense", amount="3000", day="послезавтра"),
+        ])
+        with patch("app.main.choose_bank_tool", return_value=decision), patch("app.bank_forecast.fetch_balance") as balance:
+            reply = self.chat("Завтра нужно заплатить 21 000 BYN, а послезавтра поступит 3 000 BYN")
+        self.assertIn("Уточните, это поступление или списание", reply["text"])
+        self.assertNotIn("forecast", reply)
+        balance.assert_not_awaited()
+
     @classmethod
     def setUpClass(cls):
         directory = cls.enterClassContext(TemporaryDirectory())
@@ -406,3 +419,34 @@ print(json.dumps([response.status_code, response.text], ensure_ascii=False))
             self.assertNotIn("forecast", help_reply)
             self.assertNotIn("paymentPreview", help_reply)
         self.assertIn("Уточните", self.chat("ну и это как")["text"])
+    @unittest.skipUnless(os.getenv("BANK_TEST_LOCAL_MODEL") == "1", "requires the running local Ollama")
+    def test_live_forecast_followups_and_sources(self):
+        empty = self.chat("Найди платежи за январь 2020 года")
+        self.assertIn("Измените период", empty["text"])
+        self.assertNotIn("Уточните контрагента", empty["text"])
+        self.assertIn("20095193", self.chat("Найди последний платёж ООО Альфа")["text"])
+
+        natural = self.chat("Завтра нужно заплатить 21 000 BYN, а послезавтра поступит 3 000 BYN")
+        self.assertIn("forecast", natural, natural["text"])
+        self.assertEqual(natural["forecast"]["maximumShortfall"], "1170.00")
+        self.assertEqual(natural["forecast"]["finalBalance"], "1830.00")
+        self.assertEqual([row["direction"] for row in natural["forecast"]["rows"]], ["expense", "income"])
+
+        supplement = self.chat("А если завтра поступит ещё 500 BYN?")
+        self.assertIn("forecast", supplement, supplement["text"])
+        self.assertEqual(supplement["forecast"]["finalBalance"], "2330.00")
+        self.assertEqual(len(supplement["forecast"]["rows"]), 3)
+        self.assertIn("API баланса", self.chat("Почему ты так решил?")["text"])
+        self.assertIn("API баланса", self.chat("Откуда ты получил эту сумму?")["text"])
+        payment_reason = self.chat("Почему ты выбрал именно этот платёж?")["text"]
+        self.assertIn("20095193", payment_reason)
+        self.assertIn("API истории", payment_reason)
+        self.assertNotIn("2330", payment_reason)
+
+        check = self.chat("Смогу ли я повторить платёж?")
+        self.assertNotIn("paymentPreview", check)
+        self.assertIn("forecast", check, check["text"])
+        self.assertEqual(check["forecast"]["finalBalance"], "18989.50")
+        accounts = self.chat("Покажи список моих счетов")["text"]
+        self.assertIn("Счёт 1", accounts)
+        self.assertIn("Счёт 2", accounts)

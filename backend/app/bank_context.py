@@ -149,15 +149,25 @@ def audit(event, **fields):
 
 
 explanations = SessionValues("latest_explanation", str)
+explanation_topics = SessionValues("explanation_topics", dict[str, str])
 
 
-def remember_reason(session_id: UUID | None, reason: str):
+def remember_reason(session_id: UUID | None, reason: str, *, topic=None, amount_source=None):
     if session_id is not None:
         explanations[session_id] = reason
+        if topic:
+            topics = explanation_topics.get(session_id, {})
+            topics[topic] = reason
+            if amount_source:
+                topics["amount"] = topics[f"{topic}_amount"] = amount_source
+            explanation_topics[session_id] = topics
 
 
-def explain(session_id: UUID | None):
-    return explanations.get(session_id, NO_RESULT)
+def explain(session_id: UUID | None, subject="latest"):
+    if subject == "latest":
+        return explanations.get(session_id, NO_RESULT)
+    topics = explanation_topics.get(session_id, {})
+    return topics.get(subject, "В этой сессии пока нет подходящего результата. Уточните, о каком платеже или расчёте спрашиваете.")
 
 
 def selected_recipient_source(document_id):

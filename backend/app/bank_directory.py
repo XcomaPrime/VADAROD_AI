@@ -10,7 +10,7 @@ from uuid import UUID, uuid4
 import httpx
 from fastapi import APIRouter, Request
 from fastapi.responses import JSONResponse
-from app.bank_context import audit
+from app.bank_context import audit, remember_reason
 from app.bank_data import load_source
 
 
@@ -196,6 +196,21 @@ async def fetch_directory(request: Request, suffix: str, event: str):
 
 async def fetch_profile(request: Request):
     return await fetch_directory(request, "", "bank.profile.read")
+
+
+async def respond_to_accounts(request: Request, session_id):
+    try:
+        account_numbers = (await fetch_profile(request))["accounts"]
+    except httpx.HTTPError as error:
+        code, status = bank_failure(error)
+        remember_reason(session_id, f"API профиля недоступен ({status}). Список счетов не получен.")
+        return {"text": f"Не удалось получить список счетов. {bank_recovery(code)}"}
+    reason = f"API профиля клиента вернул {len(account_numbers)} счётов."
+    remember_reason(session_id, reason, topic="accounts")
+    if not account_numbers:
+        return {"text": "В профиле демо-клиента нет счетов."}
+    lines = [f"Счёт {index} · •••• {number[-4:]}" for index, number in enumerate(account_numbers, 1)]
+    return {"text": "Счета демо-клиента:\n" + "\n".join(lines)}
 
 
 async def fetch_counterparties(request: Request):

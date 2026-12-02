@@ -391,7 +391,8 @@ async def payment_decision(preview_id: UUID, decision: Decision, demoFailure: bo
         case "history":
             source += " При расхождении вы выбрали исторические реквизиты."
     remember_reason(decision.sessionId, f"{source} "
-                    f"Для документа №{document['id']} журнал фиксирует, что я " + ", ".join(actions) + ".")
+                    f"Для документа №{document['id']} журнал фиксирует, что я " + ", ".join(actions) + ".",
+                    topic="payment")
     status_id = document["status"]["id"]
     status_text = {17015: "ожидает вторую подпись в симуляции",
                    ACCEPTED: "принят в симуляции", 17041: "исполнен в симуляции"}[status_id]
@@ -422,7 +423,10 @@ def preview_reply(session_id, source_id, fields, replaces=None, *, selected_orig
     reason = f"{origin} Счёт списания проверен по демо-профилю. Превью ждёт подтверждения."
     if replaces is not None:
         reason = f"Обновил превью по вашей правке. {origin} Предыдущая версия больше не может быть подтверждена."
-    remember_reason(UUID(session_id), reason)
+    amount = fields[AMOUNT].replace(".", ",")
+    amount_source = (f"В карточке указано {amount} BYN. Исходные реквизиты получены через API истории по документу №{source_id}."
+                     if source_id else f"Сумма {amount} BYN взята из вашего запроса.")
+    remember_reason(UUID(session_id), reason, topic="payment", amount_source=amount_source)
     audit("payment.preview", draftVersion=preview_id, documentId=source_id)
     text = (
         (f"Превью повтора платежа №{source_id}\n" if source_id else "Превью нового платежа\n")

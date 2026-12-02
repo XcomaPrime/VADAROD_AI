@@ -49,10 +49,10 @@ from uuid import UUID
 from app.agent.bank_tools import ToolSelectionError, choose_bank_tool
 from app.agent.transfer_intake import respond_to_transfer
 from app.bank_context import audit, explain, initialize as initialize_bank_context, remember_reason, start_turn
-from app.bank_directory import CLIENT_ID, SOURCE_ISSUE_COUNT
+from app.bank_directory import CLIENT_ID, SOURCE_ISSUE_COUNT, respond_to_accounts
 from app.bank_directory import router as bank_directory_router
 from app.bank_forecast import respond_to_forecast
-from app.bank_history import SEARCH_ACTION, respond_to_search, router as bank_history_router
+from app.bank_history import HISTORY_SUBJECT, SEARCH_ACTION, respond_to_search, router as bank_history_router
 from app.bank_payment import respond_to_new_payment, respond_to_payment, router as bank_payment_router
 from app.bank_scenarios import respond_to_compound
 from app.payment_store import initialize as initialize_payment_store
@@ -159,7 +159,7 @@ async def stream_chat(prompt: str, request: Request, sessionId: UUID | None = No
             intent = decision.intent
             audit("agent.intent", intent=intent)
             if intent in {"search_history", "prepare_repeat", "prepare_new_payment", "forecast_balance",
-                          "current_balance", "explain_result"}:
+                          "current_balance", "forecast_followup", "check_repeat", "list_accounts", "explain_result"}:
                 audit("agent.bank_tool", toolName=intent)
             if intent == "search_history":
                 result = await respond_to_search(*args, from_tool=True)
@@ -168,10 +168,22 @@ async def stream_chat(prompt: str, request: Request, sessionId: UUID | None = No
                 reply = await respond_to_payment(*args, from_tool=True)
             elif intent == "prepare_new_payment":
                 reply = await respond_to_new_payment(prompt, request, sessionId, from_tool=True)
-            elif intent in {"forecast_balance", "current_balance"}:
-                reply = await respond_to_forecast(*args, from_tool=True, current_balance=intent == "current_balance")
+            elif intent in {"forecast_balance", "current_balance", "forecast_followup", "check_repeat"}:
+                reply = await respond_to_forecast(
+                    *args, from_tool=True, current_balance=intent == "current_balance",
+                    operations=decision.operations if intent in {"forecast_balance", "forecast_followup"} else None,
+                    extend_previous=intent == "forecast_followup",
+                    check_repeat=intent == "check_repeat",
+                )
+            elif intent == "list_accounts":
+                reply = await respond_to_accounts(request, sessionId)
             elif intent == "explain_result":
-                reply = {"text": explain(sessionId)}
+                subject = decision.explanation_subject
+                query = prompt.casefold()
+                if (re.search(r"\b(?:сумм|цифр|числ)\w*\b", query) and not HISTORY_SUBJECT.search(query)
+                        and not re.search(r"\b(?:баланс|остаток|прогноз|дефицит)\w*\b", query)):
+                    subject = "amount"
+                reply = {"text": explain(sessionId, subject)}
             elif intent == "transfer_intake":
                 reply = respond_to_transfer(prompt, sessionId, from_intent=True,
                                             amount_text=decision.transfer_amount,
