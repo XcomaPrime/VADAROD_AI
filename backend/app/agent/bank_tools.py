@@ -1,3 +1,5 @@
+import re
+
 import httpx
 
 
@@ -23,21 +25,36 @@ SYSTEM = (
 )
 
 
-async def choose_bank_tool(base_url: str, model: str, prompt: str):
+async def choose_bank_tool(base_url: str, model: str, prompt: str, *, provider: str = "ollama"):
+    # Social messages need one generation, not a tool-selection pass followed by another.
+    if re.fullmatch(r"\s*(?:привет|здравствуй(?:те)?|добрый (?:день|вечер)|доброе утро|спасибо|благодарю|как тебя зовут|кто ты|что ты умеешь)[!?.\s]*", prompt, re.IGNORECASE):
+        return None
     payload = {
         "model": model, "stream": False, "think": False, "tools": TOOLS,
         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
         "options": {"temperature": 0, "num_predict": 80},
     }
+    endpoint = f"{base_url}/api/chat"
+    if provider == "lmstudio":
+        endpoint = f"{base_url}/chat/completions"
+        payload.pop("think", None)
+        payload.pop("options", None)
+        payload.update(temperature=0, max_tokens=80)
     try:
         async with httpx.AsyncClient(timeout=25, trust_env=False) as client:
-            response = await client.post(f"{base_url}/api/chat", json=payload)
+            response = await client.post(endpoint, json=payload)
             response.raise_for_status()
-            calls = response.json()["message"].get("tool_calls") or []
+            data = response.json()
+            message = data["choices"][0]["message"] if provider == "lmstudio" else data["message"]
+            calls = message.get("tool_calls") or []
         if len(calls) == 1:
             function = calls[0]["function"]
-            if function["name"] in TOOL_DESCRIPTIONS and not function.get("arguments"):
+            arguments = function.get("arguments")
+            if isinstance(arguments, str):
+                import json
+                arguments = json.loads(arguments)
+            if function["name"] in TOOL_DESCRIPTIONS and not arguments:
                 return function["name"]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError, IndexError):
         return None
     return None

@@ -1,59 +1,20 @@
-import { ReactNode } from "react";
 import { ClarificationButtons } from "./ClarificationButton";
-import { JsonTree } from "./CollapsibleJson";
-import "./RenderAgentJson.css"
+import "./RenderAgentJson.css";
 
-export function renderAgentJson(json: any, i: number, setInput: any) {
-  console.log("RenderAgentJson", json);
+export function renderAgentJson(json: any, i: number, setInput: (value: string) => void) {
+  const avatar = <div className="agent-avatar" aria-hidden="true">С</div>;
   if (json.status === "clarification_required") {
-    return (<>
-      <div className="agent-avatar warning">❓</div>
-      <div className="agent-clarification">
-        <div>
-          <strong>Требуется уточнение:</strong><br/>
-          <span className="missing-field">Отсутствует поле: {json.missing_field}</span>
-          <p>{json.question}</p>
-        </div>
-        <ClarificationButtons
-          field={json.missing_field}
-          onSelect={(value) => {
-            setInput(value);
-          }}
-        />
-      </div>
-    </>);
+    return <>{avatar}<div className="agent-clarification"><strong>Уточним одну деталь</strong><p>{json.question}</p><ClarificationButtons field={json.missing_field} onSelect={setInput} /></div></>;
   }
-
-  if (json?.intent) {
-    return (<>
-      <div className="agent-avatar info">🧠</div>
-      <div className="agent-json-card" key={i}>
-        <JsonTree data={json} />
-      </div>
-    </>);
+  if (json.status === "cancelled") {
+    return <>{avatar}<div className="agent-text-card">Операция отменена.</div></>;
   }
-
-  if (json?.parameters) {
-    const params = json.parameters;
-
-    return (
-      <div className="agent-json-card">
-        <h3>{json.intent}</h3>
-        <div className="agent-json-action">Действие: <strong>{json.action}</strong></div>
-        <div className="agent-json-entity">Объект: <strong>{json.entity}</strong></div>
-
-        <h4>Параметры</h4>
-        <ul>
-          {Object.entries(params).map(([key, value]) => (
-            <li key={key}>
-              <span className="param-key">{key}:</span>{" "}
-              <span className="param-value">{value as ReactNode ?? "—"}</span>
-            </li>
-          ))}
-        </ul>
-      </div>
-    );
+  if (json.parameters) {
+    const labels: Record<string, string> = { account: "Откуда", amount: "Сумма", currency: "Валюта", recipient: "Получатель", period: "Период", extra: "Дополнительно" };
+    const currencies: Record<string, string> = { "933": "BYN", "840": "USD", "978": "EUR", "643": "RUB" };
+    const entries = Object.entries(json.parameters).filter(([, value]) => value !== null && value !== undefined && value !== "");
+    const payment = /плат[её]ж|перевод/.test(json.intent || "");
+    return <>{avatar}<div className="agent-json-card" key={i}><div className="response-eyebrow">{payment ? "ПАРАМЕТРЫ ПЛАТЕЖА" : "ВАШ ЗАПРОС"}</div><h3>{payment ? "Проверим детали" : json.intent || "Данные запроса"}</h3><dl className="payment-details">{entries.map(([key, value]) => <div key={key}><dt>{labels[key] || key}</dt><dd>{key === "currency" ? currencies[String(value)] || String(value) : typeof value === "object" ? JSON.stringify(value) : String(value)}</dd></div>)}</dl>{payment && <p className="payment-note">Данные собраны. Платёж ещё не отправлен.</p>}</div></>;
   }
-
-  return <div className="agent-text">{JSON.stringify(json)}</div>;
+  return <>{avatar}<div className="agent-text-card">Не удалось разобрать ответ. Попробуйте уточнить запрос.</div></>;
 }

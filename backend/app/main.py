@@ -85,12 +85,39 @@ app.add_middleware(
 
 OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "vadarod-qwen:4b")
+LLM_PROVIDER = os.getenv("LLM_PROVIDER", "ollama")
+LMSTUDIO_URL = os.getenv("LMSTUDIO_URL", "http://127.0.0.1:1234/v1").rstrip("/")
+LMSTUDIO_MODEL = os.getenv("LMSTUDIO_MODEL", "sbergid")
 MAX_NEW_TOKENS = 512
 TEMPERATURE = 0.2
 TOP_P = 0.95
 TOP_K = 40
 
 async def stream_model(system_prompt: str, user_input: str):
+    if LLM_PROVIDER == "lmstudio":
+        payload = {
+            "model": LMSTUDIO_MODEL,
+            "messages": [{"role": "system", "content": system_prompt},
+                         {"role": "user", "content": user_input}],
+            "stream": True, "temperature": 0.1, "top_p": 0.9,
+            "top_k": 40, "repeat_penalty": 1.05, "max_tokens": MAX_NEW_TOKENS,
+        }
+        async with httpx.AsyncClient(timeout=httpx.Timeout(600, connect=10), trust_env=False) as client:
+            async with client.stream("POST", f"{LMSTUDIO_URL}/chat/completions", json=payload) as response:
+                response.raise_for_status()
+                async for line in response.aiter_lines():
+                    if not line.startswith("data:"):
+                        continue
+                    data = line[5:].strip()
+                    if data == "[DONE]":
+                        break
+                    event = python_json.loads(data)
+                    if "error" in event:
+                        raise httpx.RequestError("LM Studio generation failed")
+                    choices = event.get("choices") or []
+                    if choices:
+                        yield choices[0].get("delta", {}).get("content") or ""
+        return
     payload = {
         "model": OLLAMA_MODEL,
         "messages": [
@@ -273,7 +300,11 @@ async def stream_chat(prompt: str, request: Request, sessionId: UUID | None = No
     if reply is None:
         reply = respond_to_transfer(prompt, sessionId)
     if reply is None:
-        tool = await choose_bank_tool(OLLAMA_URL, OLLAMA_MODEL, prompt)
+        tool = await choose_bank_tool(
+            LMSTUDIO_URL if LLM_PROVIDER == "lmstudio" else OLLAMA_URL,
+            LMSTUDIO_MODEL if LLM_PROVIDER == "lmstudio" else OLLAMA_MODEL, prompt,
+            provider=LLM_PROVIDER,
+        )
         if tool:
             bank_logger.info(python_json.dumps({"event": "agent.bank_tool", "tool": tool}))
         if tool == "search_history":
@@ -306,7 +337,11 @@ async def stream_chat(prompt: str, request: Request, sessionId: UUID | None = No
     memory.save_json_state(updated_data)
 
     # формируем промпт системный + память + few_shot
-    full_prompt = prompt_builder(memory)
+    if LLM_PROVIDER == "lmstudio":
+        from app.lmstudio_prompt import build_prompt
+        full_prompt = build_prompt(updated_data)
+    else:
+        full_prompt = prompt_builder(memory)
     # memory.add("user", prompt)
 
     # Генератор SSE: посимвольно отправляем текст
@@ -327,7 +362,7 @@ async def stream_chat(prompt: str, request: Request, sessionId: UUID | None = No
             except StopAsyncIteration:
                 break
             except (httpx.HTTPError, ValueError):
-                message = "Не удалось получить ответ локальной модели. Попробуйте отправить запрос ещё раз."
+                message = "Упс! похоже сейчас у нас технические проблемы, попробуйте отправить запрос позже"
                 yield f"data: {python_json.dumps({'text': message}, ensure_ascii=False)}\n\n"
                 break
 
