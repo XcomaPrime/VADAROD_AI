@@ -40,13 +40,15 @@ def transcribe(audio: bytes):
     try:
         segments, _ = speech_model().transcribe(
             samples, language="ru", beam_size=3, vad_filter=True, condition_on_previous_text=False,
+            initial_prompt="Банковские операции: платёж, контрагент, УНП, БИК, IBAN, остаток на счёте, BYN.",
         )
-        text = " ".join(segment.text.strip() for segment in segments if segment.text.strip())
+        recognized = [segment for segment in segments if segment.text.strip()]
+        text = " ".join(segment.text.strip() for segment in recognized)
     except (ImportError, OSError, RuntimeError) as error:
         raise HTTPException(503, "Локальная модель распознавания недоступна.") from error
     if not text:
         raise HTTPException(422, "В записи не слышно речи. Попробуйте ещё раз.")
-    return text
+    return text, any(segment.avg_logprob < -0.85 for segment in recognized)
 
 
 @router.post("/api/voice/transcribe")
@@ -62,7 +64,7 @@ async def transcribe_voice(request: Request):
     if not audio:
         raise HTTPException(400, "Запись пустая.")
     try:
-        text = await run_in_threadpool(transcribe, bytes(audio))
+        text, uncertain = await run_in_threadpool(transcribe, bytes(audio))
     except ImportError as error:
         raise HTTPException(503, "Локальное распознавание не установлено.") from error
-    return {"text": text}
+    return {"text": text, "needsReview": uncertain}

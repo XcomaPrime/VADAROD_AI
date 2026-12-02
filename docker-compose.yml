@@ -1,33 +1,74 @@
 services:
   ollama:
-    image: ollama/ollama:latest
-    container_name: ollama
-    ports:
-      - "11434:11434"
+    image: ollama/ollama:0.40.16
     volumes:
-      - ./ollama:/root/.ollama
-    restart: unless-stopped
+      - ollama-data:/root/.ollama
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+
+  ollama-model:
+    image: ollama/ollama:0.40.16
+    environment:
+      OLLAMA_HOST: http://ollama:11434
+      BANK_ALLOW_MODEL_DOWNLOAD: ${BANK_ALLOW_MODEL_DOWNLOAD:-0}
+    volumes:
+      - ./backend/models/Qwen3.5-4B-Q4_K_M:/model:ro
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        if ollama show vadarod-qwen:4b >/dev/null 2>&1; then
+          exit 0
+        fi
+        if [ -f /model/model.gguf ]; then
+          cd /model
+          ollama create vadarod-qwen:4b -f Modelfile
+        elif [ "$$BANK_ALLOW_MODEL_DOWNLOAD" = "1" ]; then
+          ollama pull qwen3.5:4b-q4_K_M
+          ollama cp qwen3.5:4b-q4_K_M vadarod-qwen:4b
+        else
+          echo "Local GGUF is missing. See docs/DEMO.md." >&2
+          exit 1
+        fi
+    depends_on:
+      ollama:
+        condition: service_healthy
 
   backend:
-    build:
-      context: ./backend
-      dockerfile: Dockerfile
-    container_name: backend
-    depends_on:
-      - ollama
-    ports:
-      - "8000:8000"
+    build: ./backend
     environment:
-      - OLLAMA_URL=http://ollama:11434
-    restart: unless-stopped
+      DATA_DIR: /var/lib/vadarod
+      BANK_DEMO_CLIENT_ID: ${BANK_DEMO_CLIENT_ID:-2000000020}
+      BANK_ENABLE_DEMO_FAILURE: ${BANK_ENABLE_DEMO_FAILURE:-0}
+      BANK_DEMO_SECOND_SIGNATURE: ${BANK_DEMO_SECOND_SIGNATURE:-0}
+      OLLAMA_URL: http://ollama:11434
+    volumes:
+      - banking-data:/var/lib/vadarod
+      - ./backend/models/whisper-base:/app/models/whisper-base:ro
+    depends_on:
+      ollama-model:
+        condition: service_completed_successfully
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=5)"]
+      interval: 15s
+      timeout: 6s
+      retries: 5
 
   frontend:
-    build:
-      context: ./frontend
-      dockerfile: Dockerfile
-    container_name: frontend
+    build: ./frontend
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
-      - "3000:80"
-    restart: unless-stopped
+      - "127.0.0.1:3000:80"
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1/"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  ollama-data:
+  banking-data:

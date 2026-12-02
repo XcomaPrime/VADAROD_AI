@@ -1,9 +1,6 @@
-import { useLayoutSettings } from '@/hooks/useLayoutSettings';
-import { createContext, ReactNode, useContext } from 'react';
-
-type LayoutContextType = ReturnType<typeof useLayoutSettings>
-
-const LayoutContext = createContext<LayoutContextType | undefined>(undefined)
+import type { ReactNode } from 'react';
+import { useLayoutSettings } from '../hooks/useLayoutSettings';
+import { LayoutContext } from './LayoutState';
 
 export const LayoutProvider = ({ children }: { children: ReactNode }) => {
   const settings = useLayoutSettings()
@@ -13,12 +10,4 @@ export const LayoutProvider = ({ children }: { children: ReactNode }) => {
       {children}
     </LayoutContext.Provider>
   )
-}
-
-export const useLayout = () => {
-  const context = useContext(LayoutContext)
-  if (context === undefined) {
-    throw new Error('useLayout must be used within an LayoutProvider')
-  }
-  return context
 }

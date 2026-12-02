@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 
-export const JsonTree: React.FC<{ data: any; level?: number }> = ({ data, level = 0 }) => {
+export const JsonTree: React.FC<{ data: unknown; level?: number }> = ({ data, level = 0 }) => {
   const indent = { marginLeft: level * 12 };
 
   if (typeof data !== "object" || data === null) {
@@ -33,7 +33,7 @@ export const JsonTree: React.FC<{ data: any; level?: number }> = ({ data, level 
   );
 };
 
-const JsonNode: React.FC<{ name: string; value: any; level: number; isLast: boolean }> = ({
+const JsonNode: React.FC<{ name: string; value: unknown; level: number; isLast: boolean }> = ({
   name,
   value,
   level,

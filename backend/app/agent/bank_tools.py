@@ -1,43 +1,56 @@
+from typing import Literal
+
 import httpx
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 
-TOOL_DESCRIPTIONS = {
-    "search_history": "Найти исполненный платёж, дату, сумму или назначение прошлой оплаты, например «Когда я в последний раз рассчитывался с поставщиком?»",
-    "prepare_repeat": "Подготовить превью повтора уже совершённого платежа. Подходит только для явно повторной оплаты или ссылки на исторический платёж. Отправка недоступна.",
-    "forecast_balance": "Получить остаток по демо-счёту, проверить достаточность денег для будущих расходов или вычислить прогноз.",
-    "explain_result": "Объяснить, на чём основан предыдущий банковский результат либо почему агент задал вопрос или сообщил об ошибке.",
-}
-TOOLS = [
-    {"type": "function", "function": {
-        "name": name, "description": description,
-        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
-    }}
-    for name, description in TOOL_DESCRIPTIONS.items()
+BankIntent = Literal[
+    "search_history", "prepare_repeat", "prepare_new_payment", "forecast_balance", "current_balance",
+    "explain_result", "transfer_intake", "transfer_help", "general_question", "unsupported", "ambiguous",
 ]
-SYSTEM = (
-    "Ты выбираешь банковский инструмент по смыслу русской реплики. "
-    "Вызови не больше одного подходящего инструмента и не передавай аргументы: "
-    "сервер сам извлечёт их из исходной реплики. Если действие не подходит, не вызывай инструмент. "
-    "Приветствия, новые переводы без связи с прошлой оплатой и запросы о разработке не требуют инструмента. "
-    "Подтверждение отправки никогда не является инструментом."
-)
 
 
-async def choose_bank_tool(base_url: str, model: str, prompt: str):
+class IntentDecision(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+
+    intent: BankIntent
+    answer: str | None = Field(default=None, max_length=400)
+    transfer_amount: str | None = Field(default=None, max_length=40)
+    transfer_recipient: str | None = Field(default=None, max_length=120)
+
+
+class ToolSelectionError(Exception):
+    pass
+
+
+SYSTEM = """Определи намерение только по текущей реплике. Основная область — бизнес-банкинг. Учитывай опечатки и разговорную речь.
+search_history — найти прошлый платёж или узнать его детали.
+prepare_repeat — подготовить повтор уже совершённого платежа.
+prepare_new_payment — явно запрошена подготовка нового бизнес-платежа.
+forecast_balance — оценить будущий остаток или достаточность денег для будущих операций.
+current_balance — показать остаток сейчас.
+explain_result — объяснить предыдущий результат агента.
+transfer_intake — пользователь хочет сделать перевод, в том числе когда ещё не назвал сумму или получателя. Нехватка деталей означает уточнение в процессе перевода. Не считай перевод личным без явных признаков.
+transfer_help — пользователь просит объяснить порядок перевода. Намерение перевести деньги само по себе не означает запрос инструкции.
+general_question — явное приветствие или обычный вопрос с понятной темой. Дай краткий ответ по-русски в поле answer.
+unsupported — другое банковское действие вне возможностей демо.
+ambiguous — обрывок или вопрос о неназванном «этом», «том», «так», если из реплики неясно, о чём речь. Не заменяй уточнение приветствием.
+Если действие не запрошено, не выбирай банковскую операцию. Не утверждай, что операция сделана, и не выдумывай банковские данные.
+Поле answer нужно только для general_question. Для transfer_intake скопируй указанные сумму с валютой и имя получателя в transfer_amount и transfer_recipient. Копируй дословно. Оставь поле пустым, если деталь отсутствует или неоднозначна. Общая роль получателя без имени не считается именем."""
+
+
+async def choose_bank_tool(base_url: str, model: str, prompt: str) -> IntentDecision:
     payload = {
-        "model": model, "stream": False, "think": False, "tools": TOOLS,
+        "model": model, "stream": False, "think": False, "format": IntentDecision.model_json_schema(),
         "messages": [{"role": "system", "content": SYSTEM}, {"role": "user", "content": prompt}],
-        "options": {"temperature": 0, "num_predict": 80},
+        "options": {"temperature": 0, "num_predict": 128},
     }
     try:
         async with httpx.AsyncClient(timeout=25, trust_env=False) as client:
             response = await client.post(f"{base_url}/api/chat", json=payload)
             response.raise_for_status()
-            calls = response.json()["message"].get("tool_calls") or []
-        if len(calls) == 1:
-            function = calls[0]["function"]
-            if function["name"] in TOOL_DESCRIPTIONS and not function.get("arguments"):
-                return function["name"]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
-        return None
-    return None
+        return IntentDecision.model_validate_json(response.json()["message"]["content"])
+    except httpx.HTTPError as error:
+        raise ToolSelectionError("OLLAMA_UNAVAILABLE") from error
+    except (ValidationError, ValueError, KeyError, TypeError) as error:
+        raise ToolSelectionError("OLLAMA_INVALID_RESULT") from error

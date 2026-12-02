@@ -11,7 +11,7 @@ export const useLocalStorage = <T>(key: string, initialValue: T) => {
         if (item) item = getTheme(item);
       }      
       return item ? item : initialValue
-    } catch (error) {
+    } catch {
       return initialValue
     }
   })

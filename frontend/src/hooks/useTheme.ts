@@ -1,5 +1,5 @@
 import { getThemeConfig } from '@/config/theme'
-import { useApp } from '../contexts/AppContext'
+import { useApp } from './useApp'
 
 export const useTheme = () => {
   const { theme: currentTheme } = useApp()

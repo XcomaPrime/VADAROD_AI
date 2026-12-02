@@ -1,10 +1,9 @@
 import re
-from collections import OrderedDict
 from dataclasses import dataclass, replace
 from decimal import Decimal
 from uuid import UUID
 
-from app.bank_context import remember_reason
+from app.bank_context import SessionValues, remember_reason
 
 
 TRANSFER = re.compile(
@@ -18,6 +17,11 @@ AMOUNT = re.compile(
 RECIPIENT_LABEL = re.compile(r"\b(?:получатель|получателю|в пользу)\s*[:–-]?\s*(.+)", re.IGNORECASE)
 ACCOUNT = re.compile(r"\s+(?:со?\s+.*(?:сч[её]т|карт)|по\s+реквизитам).*", re.IGNORECASE)
 STOP_WORDS = {"деньги", "денег", "сумма", "привет", "да", "нет", "пока", "спасибо"}
+GENERIC_RECIPIENT = re.compile(r"(?:получател|контрагент|поставщик|клиент|компани)\w*", re.I)
+RECIPIENT_REPLY = re.compile(
+    r"(?:[А-ЯЁA-Z][а-яёa-z-]+(?:\s+[А-ЯЁA-Z][а-яёa-z-]+){1,2}|[а-яёa-zА-ЯЁA-Z-]+"
+    r"|(?i:ооо|оао|зао|чуп|ип)\s+.+|(?i:cp)-\d{3}|\d{9})[.!]?"
+)
 
 
 @dataclass(frozen=True)
@@ -27,15 +31,12 @@ class PendingTransfer:
     recipient: str | None = None
 
 
-pending_transfers: OrderedDict[UUID, PendingTransfer] = OrderedDict()
+pending_transfers = SessionValues("transfer_intake", PendingTransfer)
 
 
 def remember_transfer(session_id: UUID | None, transfer: PendingTransfer):
     if session_id is not None:
         pending_transfers[session_id] = transfer
-        pending_transfers.move_to_end(session_id)
-        if len(pending_transfers) > 128:
-            pending_transfers.popitem(last=False)
 
 
 def amount_from_match(match: re.Match):
@@ -45,6 +46,11 @@ def amount_from_match(match: re.Match):
 
 def valid_transfer_amount(amount: Decimal):
     return amount.is_finite() and 0 < amount < Decimal("1000000000000") and amount.as_tuple().exponent >= -2
+
+
+def is_recipient_reply(text: str):
+    return (not text.endswith("?") and text.casefold().strip(" .!") not in STOP_WORDS
+            and bool(RECIPIENT_LABEL.match(text) or RECIPIENT_REPLY.fullmatch(text)))
 
 
 def recipient_from_text(text: str):
@@ -57,31 +63,47 @@ def recipient_from_text(text: str):
                   "", text, flags=re.IGNORECASE).strip(" ,")
     if re.match(r"(?:когда|как|сколько|хочу|найти|найди|покажи|объясни|почему)\b", text, re.IGNORECASE):
         return None
-    if text.casefold() not in STOP_WORDS and re.fullmatch(r"[а-яёa-z][а-яёa-z «»\".'-]{1,79}", text, re.IGNORECASE):
+    if (text.casefold() not in STOP_WORDS and not GENERIC_RECIPIENT.fullmatch(text)
+            and re.fullmatch(r"[а-яёa-z][а-яёa-z «»\".'-]{1,79}", text, re.IGNORECASE)):
         return text
     return None
 
 
-def respond_to_transfer(prompt: str, session_id: UUID | None):
+def respond_to_transfer(prompt: str, session_id: UUID | None, *,
+                        from_intent=False, amount_text=None, recipient_text=None):
     text = prompt.strip()
     command = TRANSFER.match(text)
     previous = pending_transfers.get(session_id)
-    if not command and (previous is None or text.endswith("?")):
-        return None
+    if not command and not from_intent:
+        amount_reply = re.sub(r"^сумма\s*:?\s*", "", text, flags=re.I)
+        if previous is None or not (AMOUNT.fullmatch(amount_reply.rstrip(".!")) or is_recipient_reply(text)):
+            return None
     content = text[command.end():].strip() if command else text
-    current = PendingTransfer() if command else previous
-    match = None if RECIPIENT_LABEL.match(content) else AMOUNT.search(content)
+    current = PendingTransfer() if command or from_intent else previous
+    if from_intent:
+        amount_hint = (amount_text or "").strip().casefold()
+        candidates = list(AMOUNT.finditer(text))
+        match = next((item for item in candidates if amount_hint in {
+            item[0].casefold(), item["amount"].casefold(),
+        }), None)
+        if not amount_hint and len(candidates) == 1 and candidates[0]["currency"]:
+            match = candidates[0]
+        name = (recipient_text or "").strip()
+        content = name if name and re.search(rf"(?<!\w){re.escape(name)}(?!\w)", text, re.I) else ""
+    else:
+        match = None if RECIPIENT_LABEL.match(content) else AMOUNT.search(content)
     valid_amount = True
     if match:
         amount = amount_from_match(match)
         valid_amount = valid_transfer_amount(amount)
         currency = match["currency"]
         current = replace(current, amount=amount if valid_amount else None, currency=currency.upper() if currency else current.currency)
-        content = content[:match.start()] + content[match.end():]
+        if not from_intent:
+            content = content[:match.start()] + content[match.end():]
     recipient = recipient_from_text(content) if command or current.recipient is None else None
     if recipient:
         current = replace(current, recipient=recipient)
-    if not command and not match and not recipient:
+    if not command and not from_intent and not match and not recipient:
         return None
     if not valid_amount:
         remember_transfer(session_id, current)
@@ -91,7 +113,7 @@ def respond_to_transfer(prompt: str, session_id: UUID | None):
     if current.amount is not None and current.recipient:
         if session_id is not None:
             pending_transfers.pop(session_id, None)
-        if command:
+        if command and not from_intent:
             return None
         amount = f"{current.amount:.2f}".replace(".", ",")
         suffix = f" {current.currency}" if current.currency else ""

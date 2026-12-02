@@ -18,9 +18,7 @@
 
 import json
 import regex as re
-import os
-import torch
-from datetime import datetime
+from app.bank_context import audit
 from decimal import Decimal, InvalidOperation
 from app.agent.memory import AgentMemory
 from app.agent.transfer_intake import valid_transfer_amount
@@ -29,13 +27,8 @@ from app.agent.prompt_builder import prompt_builder
 # Рекурсивное регулярное выражение — ищет вложенные JSON
 RE_JSON = re.compile(r"\{(?:[^{}]|(?R))*\}")
 
-LOG_PATH = os.path.join("logs", "invalid_json.log")
-os.makedirs("logs", exist_ok=True)
-
-def log_error(error_type: str, text: str):
-    """Записывает ошибку JSON-парсинга в лог"""
-    with open(LOG_PATH, "a", encoding="utf-8") as f:
-        f.write(f"[{datetime.now().isoformat()}] [{error_type}] {text[:500]}\n\n")
+def log_error(error_type: str, _text: str):
+    audit("agent.model.validation_error", errorCode=error_type)
 
 
 def try_fix_json(text: str):
