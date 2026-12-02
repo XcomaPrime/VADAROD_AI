@@ -152,6 +152,7 @@
 }
 
 .agent-text-card {
+  white-space: pre-line;
   background: #fcfeff;
   border-left: 4px solid #beefff;
   border-radius: 6px;
@@ -209,4 +210,9 @@
   0% { box-shadow: 0 0 5px red; }
   50% { box-shadow: 0 0 20px red; }
   100% { box-shadow: 0 0 5px red; }
+}
+
+.voice-status {
+  margin: 4px 0 0;
+  font-size: 0.875rem;
 }

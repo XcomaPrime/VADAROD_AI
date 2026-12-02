@@ -21,7 +21,9 @@ import regex as re
 import os
 import torch
 from datetime import datetime
+from decimal import Decimal, InvalidOperation
 from app.agent.memory import AgentMemory
+from app.agent.transfer_intake import valid_transfer_amount
 from app.agent.prompt_builder import prompt_builder
 
 # Рекурсивное регулярное выражение — ищет вложенные JSON
@@ -100,6 +102,14 @@ def validate_and_update_memory(agent_output: str, memory: AgentMemory):
                 if value is None or value == "" or value == "null":
                     missing_fields.append(field)
             
+            if "amount" not in missing_fields:
+                try:
+                    amount = Decimal(str(params["amount"]).replace(",", "."))
+                except InvalidOperation:
+                    return None, "invalid_payment_amount"
+                if not valid_transfer_amount(amount):
+                    return None, "invalid_payment_amount"
+
             if missing_fields:
                 # Модель вернула финальный JSON с пустыми полями — это ошибка!
                 # Возвращаем ошибку, чтобы система задала вопрос

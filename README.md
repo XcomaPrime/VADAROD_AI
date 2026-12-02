@@ -1,4 +1,6 @@
-# ai-stream
+# VADAROD_AI
+
+[Локальное демо — запуск и проверка](docs/DEMO.md)
 
 
 

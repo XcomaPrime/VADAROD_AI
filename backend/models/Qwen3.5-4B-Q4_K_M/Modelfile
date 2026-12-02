@@ -1,0 +1,5 @@
+FROM ./model.gguf
+TEMPLATE {{ .Prompt }}
+RENDERER qwen3.5
+PARSER qwen3.5
+PARAMETER num_ctx 8192

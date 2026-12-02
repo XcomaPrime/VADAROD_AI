@@ -41,7 +41,18 @@
 from fastapi import FastAPI, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import StreamingResponse
-from transformers import AutoTokenizer, AutoModelForCausalLM, TextIteratorStreamer
+import httpx
+import re
+from uuid import UUID
+from app.agent.bank_tools import choose_bank_tool
+from app.agent.transfer_intake import AMOUNT, amount_from_match, respond_to_transfer, valid_transfer_amount
+from app.bank_context import explain, remember_reason
+from app.bank_directory import router as bank_directory_router
+from app.bank_forecast import respond_to_forecast
+from app.bank_history import logger as bank_logger, respond_to_search, router as bank_history_router
+from app.bank_payment import respond_to_payment, router as bank_payment_router
+from app.payment_store import initialize as initialize_payment_store
+from app.voice import router as voice_router
 # from backend.app.model__back import generate_response
 from app.agent.memory import AgentMemory
 from pydantic import BaseModel
@@ -52,13 +63,15 @@ from app.agent.prompt_builder import prompt_builder
 from app.services.validate_and_update_memory import validate_and_update_memory
 from app.services.validate_and_update_memory import validate_and_update_memory, regenerate_response_if_invalid
 import json as python_json
-import threading
 import os
-import asyncio
-import torch
 
 
-app = FastAPI(title="Qwen2.5-7B CPU Backend")
+app = FastAPI(title="VADAROD AI Backend")
+app.include_router(voice_router)
+app.include_router(bank_directory_router)
+app.include_router(bank_history_router)
+app.include_router(bank_payment_router)
+initialize_payment_store()
 memory = AgentMemory()
 
 # Разрешаем доступ с фронтенда
@@ -70,45 +83,40 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# MODEL_PATH = "../../ollama/models/Qwen2.5-7B-Instruct-AWQ"
-# MODEL_PATH = os.path.abspath("ollama/models/Qwen2.5-7B")
-MODEL_PATH = os.path.join(os.path.dirname(__file__), "../../ollama/models/Qwen2.5-7B")
-# MODEL_PATH = os.path.join(os.path.dirname(__file__), "../../ollama/models/Qwen2.5-1.5B-Instruct")
-MODEL_PATH = os.path.abspath(MODEL_PATH)
+OLLAMA_URL = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434").rstrip("/")
+OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "vadarod-qwen:4b")
 MAX_NEW_TOKENS = 512
 TEMPERATURE = 0.2
 TOP_P = 0.95
 TOP_K = 40
 
-# === Проверяем наличие модели ===
-if not os.path.exists(MODEL_PATH):
-    raise FileNotFoundError(
-        f"\nМодель не найдена по пути: {MODEL_PATH}\n"
-        f"Проверь, что модель скачана из HuggingFace и лежит в этой папке.\n"
-        f"Например: {MODEL_PATH}/config.json, {MODEL_PATH}/tokenizer.json, {MODEL_PATH}/model.safetensors\n"
-    )
+async def stream_model(system_prompt: str, user_input: str):
+    payload = {
+        "model": OLLAMA_MODEL,
+        "messages": [
+            {"role": "system", "content": system_prompt},
+            {"role": "user", "content": user_input},
+        ],
+        "stream": True,
+        "think": False,
+        "options": {
+            "num_predict": MAX_NEW_TOKENS,
+            "temperature": TEMPERATURE,
+            "top_p": TOP_P,
+            "top_k": TOP_K,
+        },
+    }
+    async with httpx.AsyncClient(timeout=120, trust_env=False) as client:
+        async with client.stream("POST", f"{OLLAMA_URL}/api/chat", json=payload) as response:
+            response.raise_for_status()
+            async for line in response.aiter_lines():
+                if not line:
+                    continue
+                event = python_json.loads(line)
+                if "error" in event:
+                    raise httpx.RequestError("Ollama generation failed")
+                yield event.get("message", {}).get("content", "")
 
-print(f"Модель найдена: {MODEL_PATH}")
-
-print("Loading tokenizer...")
-tokenizer = AutoTokenizer.from_pretrained(
-    MODEL_PATH,
-    local_files_only=True,   # критично для локальной папки
-    trust_remote_code=True    # если модель требует кастомный код
-)
-
-print("Loading model on CPU...")
-model = AutoModelForCausalLM.from_pretrained(
-    MODEL_PATH,
-    # device_map="cpu",
-    torch_dtype=torch.float32,
-    local_files_only=True,
-    trust_remote_code=True
-)
-
-print("Model loaded successfully!")
-
-# agent = Agent(model, tokenizer)
 
 class ChatRequest(BaseModel):
     message: str
@@ -175,16 +183,13 @@ def extract_data_from_user_input(user_input: str, current_json: dict | None) -> 
                 result["action"] = action
             break
     
-    # Извлекаем сумму - ищем любое число в тексте
-    # Ищем число, которое может быть связано с валютой, но извлекаем их раздельно
-    # Паттерн: число (может быть с десятичной частью), возможно пробел, возможно валюта
-    amount_match = re.search(r'(\d+(?:[.,]\d+)?)', user_lower)
+    amount_match = AMOUNT.search(user_lower)
     if amount_match:
-        amount_str = amount_match.group(1).replace(',', '.')
-        try:
-            params["amount"] = float(amount_str) if '.' in amount_str else int(amount_str)
-        except ValueError:
-            pass  # Если не удалось преобразовать, оставляем как есть
+        amount = amount_from_match(amount_match)
+        if valid_transfer_amount(amount):
+            params["amount"] = float(amount) if amount.as_tuple().exponent < 0 else int(amount)
+        elif result["intent"] in {"платеж", "перевод", "платёж"}:
+            params["amount"] = None
     
     # ВАЛЮТУ НЕ ИЗВЛЕКАЕМ через regex - пусть модель определяет из контекста
     # Модель сама должна понять связь между суммой и валютой в тексте
@@ -246,17 +251,45 @@ def extract_data_from_user_input(user_input: str, current_json: dict | None) -> 
             params["account"] = account_text
             print(f"✅ Extracted from regex: account = {account_text}")
     
-    # Простые числовые ответы (сумма)
-    if re.match(r'^\d+(?:[.,]\d+)?$', user_stripped):
-        amount_str = user_stripped.replace(',', '.')
-        params["amount"] = float(amount_str) if '.' in amount_str else int(amount_str)
-    
     result["parameters"] = params
     return result
 
 
 @app.get("/api/chat/stream")
-async def stream_chat(prompt: str):
+async def stream_chat(prompt: str, request: Request, sessionId: UUID | None = None, demoFailure: bool = False):
+    args = (prompt, request, sessionId, demoFailure)
+    reply = None
+    if re.match(r"\s*(?:почему(?:\s+ты)?(?:\s+так)?(?:\s+решил[а]?)?|объясни(?:те)?\s+(?:результат|решение))[.!?\s]*$",
+                prompt, re.IGNORECASE):
+        reply = {"text": explain(sessionId)}
+    if reply is None:
+        reply = await respond_to_forecast(*args)
+    if reply is None:
+        reply = await respond_to_payment(*args)
+    if reply is None:
+        search_reply = await respond_to_search(*args)
+        if search_reply is not None:
+            reply = {"text": search_reply}
+    if reply is None:
+        reply = respond_to_transfer(prompt, sessionId)
+    if reply is None:
+        tool = await choose_bank_tool(OLLAMA_URL, OLLAMA_MODEL, prompt)
+        if tool:
+            bank_logger.info(python_json.dumps({"event": "agent.bank_tool", "tool": tool}))
+        if tool == "search_history":
+            reply = {"text": await respond_to_search(*args, from_tool=True)}
+        elif tool == "prepare_repeat":
+            reply = await respond_to_payment(*args, from_tool=True)
+        elif tool == "forecast_balance":
+            reply = await respond_to_forecast(*args, from_tool=True)
+        elif tool == "explain_result":
+            reply = {"text": explain(sessionId)}
+    if reply is not None:
+        async def bank_events():
+            yield f"data: {python_json.dumps(reply, ensure_ascii=False)}\n\n"
+            yield 'data: {"end": true}\n\n'
+        return StreamingResponse(bank_events(), media_type="text/event-stream")
+
     # data = await prompt.json()
     user_input = prompt # data.get("message", "")
     memory.add("user", user_input)
@@ -264,51 +297,17 @@ async def stream_chat(prompt: str):
     # Используем payment_data для хранения накопленных данных (не перезаписывается clarification)
     current_data = memory.get_payment_data()
     
-    print(f"User input: {user_input}")
-    print(f"Payment data before: {current_data}")
-    
     # Извлекаем данные из ввода пользователя и обновляем накопленные данные
     updated_data = extract_data_from_user_input(user_input, current_data)
-    
-    print(f"Extracted data: account={updated_data.get('parameters', {}).get('account')}, "
-          f"amount={updated_data.get('parameters', {}).get('amount')}, "
-          f"currency={updated_data.get('parameters', {}).get('currency')}, "
-          f"recipient={updated_data.get('parameters', {}).get('recipient')}")
     
     # Сохраняем накопленные данные платежа
     memory.save_payment_data(updated_data)
     # Также сохраняем как json_state для prompt_builder
     memory.save_json_state(updated_data)
-    
-    print(f"Payment data after: {updated_data}")
-    
-    # Проверяем, что данные действительно сохранились
-    saved_data = memory.get_payment_data()
-    print(f"Verified saved data: account={saved_data.get('parameters', {}).get('account') if saved_data else None}")
 
     # формируем промпт системный + память + few_shot
     full_prompt = prompt_builder(memory)
     # memory.add("user", prompt)
-
-    inputs = tokenizer(full_prompt, return_tensors="pt").to(model.device)
-    streamer = TextIteratorStreamer(tokenizer, skip_prompt=True, skip_special_tokens=True)
-
-    generation_kwargs = dict(
-        **inputs,
-        streamer=streamer,
-        max_new_tokens=MAX_NEW_TOKENS,          # Увеличил для гарантии полного JSON
-        temperature=TEMPERATURE,                # СНИЖЕНО для детерминированности
-        top_p=TOP_P,                            # Добавлен nucleus sampling
-        top_k=TOP_K,                            # Ограничиваем словарь
-        do_sample=True,                         # Разрешаем сэмплирование (нужно для top_p/top_k)
-        repetition_penalty=1.1,                 # Штраф за повторения
-        pad_token_id=tokenizer.eos_token_id,    # Важно для избежания ошибок
-        eos_token_id=tokenizer.eos_token_id,    # Критически важно
-        num_return_sequences=1                  # Только одна последовательность
-    )
-
-    thread = threading.Thread(target=model.generate, kwargs=generation_kwargs)
-    thread.start()
 
     # Генератор SSE: посимвольно отправляем текст
     # Генерация текста через pipeline (streaming вручную через токены)
@@ -319,28 +318,20 @@ async def stream_chat(prompt: str):
 
     async def event_generator():
         nonlocal output_text, json_found, json_response, should_stop
-        timeout_counter = 0
-        json_check_counter = 0  # Счетчик для проверки JSON
+        json_check_counter = 0
+        model_stream = stream_model(full_prompt, user_input)
 
-        # Читаем токены пока streamer активен и не нужно остановиться
-        while (thread.is_alive() or not streamer.queue.empty()) and not should_stop:
-            if timeout_counter > 120:  # failsafe — 120 итераций без данных
-                yield f"data: {python_json.dumps({'error': 'timeout'})}\n\n"
-                should_stop = True
-                break
-
-            token = None
+        while not should_stop:
             try:
-                token = next(streamer)
-            except StopIteration:
+                token = await anext(model_stream)
+            except StopAsyncIteration:
                 break
-            except Exception:
-                await asyncio.sleep(0.05)
-                timeout_counter += 1
-                continue
+            except (httpx.HTTPError, ValueError):
+                message = "Не удалось получить ответ локальной модели. Попробуйте отправить запрос ещё раз."
+                yield f"data: {python_json.dumps({'text': message}, ensure_ascii=False)}\n\n"
+                break
 
             if token:
-                timeout_counter = 0
                 output_text += token
                 yield f"data: {python_json.dumps({'text': token})}\n\n"
 
@@ -358,6 +349,14 @@ async def stream_chat(prompt: str):
                             if json_end > json_start:  # Убеждаемся, что JSON полный
                                 json_str = output_text[json_start:json_end]
                                 parsed_json, error = validate_and_update_memory(json_str, memory)
+
+                                if error == "invalid_payment_amount":
+                                    message = "Укажите положительную сумму перевода с точностью до копеек."
+                                    output_text = message
+                                    remember_reason(sessionId, "Сумма перевода не прошла проверку. Банковская операция не запускалась.")
+                                    should_stop = True
+                                    yield f"data: {python_json.dumps({'text': message, 'replaceText': True}, ensure_ascii=False)}\n\n"
+                                    break
 
                                 # Если модель вернула JSON с пустыми обязательными полями
                                 if error and error.startswith("missing_required_fields:"):
@@ -427,16 +426,8 @@ async def stream_chat(prompt: str):
                             # Продолжаем генерацию при ошибке парсинга
                             pass
                             
-            await asyncio.sleep(0)
-        
-        # Если мы остановились из-за найденного JSON, ждем завершения потока
-        if should_stop:
-            # Даем потоку немного времени на завершение (но не ждем слишком долго)
-            thread.join(timeout=1)
-        else:
-            # Если не остановились, ждем нормального завершения
-            thread.join(timeout=5)
-        
+        await model_stream.aclose()
+
         # После завершения потока - финализируем
         if not json_found:
             # Если JSON не найден, сохраняем весь текст

@@ -507,9 +507,6 @@ def prompt_builder(memory, max_messages: int = 10):
   # (json_state перезаписывается clarification ответами модели)
   last_json = memory.get_payment_data()
   if last_json:
-      # Логируем, что передаем модели
-      account_value = last_json.get('parameters', {}).get('account')
-      print(f"🔍 [prompt_builder] Passing to model - account={account_value}, full_json={last_json}")
       full_prompt += "\n[current_json]\n" + json.dumps(last_json, ensure_ascii=False, indent=2) + "\n"
   else:
       # Пустой шаблон - intent и action определяются из запроса пользователя
@@ -528,7 +525,7 @@ def prompt_builder(memory, max_messages: int = 10):
       }, ensure_ascii=False, indent=2) + "\n"
 
   full_prompt += "\n[task]\n"
-  full_prompt += "КРИТИЧЕСКИ ВАЖНО: Сначала ВНИМАТЕЛЬНО прочитай current_json - там УЖЕ есть извлеченные данные!\n"
+  full_prompt += "КРИТИЧЕСКИ ВАЖНО: Сначала ВНИМАТЕЛЬНО проччитай current_json - там УЖЕ есть извлеченные данные!\n"
   full_prompt += "Если в current_json поле заполнено (не null) - ОБЯЗАТЕЛЬНО используй это значение в финальном JSON!\n"
   full_prompt += "ТЕКСТ пользователя обновляет только те поля, которые он ЯВНО упомянул.\n\n"
   full_prompt += "ШАГ 1: ОБЯЗАТЕЛЬНО прочитай current_json ПЕРЕД тем, как задавать вопросы!\n"

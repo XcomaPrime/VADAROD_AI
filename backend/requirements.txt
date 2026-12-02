@@ -4,3 +4,5 @@ pydantic
 transformers
 torch
 regex
+httpx
+faster-whisper>=1.1,<2

@@ -7,6 +7,7 @@ interface IMessage {
   type: "user" | "agent";
   text: string;
   json?: any;
+  paymentPreview?: string;
 }
 
 const ChatStream: React.FC = () => {
@@ -34,80 +35,110 @@ const ChatStream: React.FC = () => {
   //       "question": "Подскажите, какой источник оплаты?"
   //     }}]);
   const [dialog, setDialog] = useState<IMessage[]>([]);
+  const [sessionId] = useState(() => crypto.randomUUID());
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
+  const [activePreview, setActivePreview] = useState<string | null>(null);
+  const [retryPreview, setRetryPreview] = useState<string | null>(null);
+  const [isMakingDecision, setIsMakingDecision] = useState(false);
   const eventSourceRef = useRef<EventSource | null>(null);
   const chatRef = useRef<HTMLDivElement | null>(null);
 
-  const [isRecording, setIsRecording] = useState(false);
-  const recognitionRef = useRef<SpeechRecognition | null>(null);
+  const [voiceState, setVoiceState] = useState<"idle" | "waiting" | "recording">("idle");
+  const [voiceStatus, setVoiceStatus] = useState("");
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const voiceRequestRef = useRef<AbortController | null>(null);
+  const recordingTimer = useRef<number | null>(null);
 
-  const handleMicClick = () => {
-    if (isRecording) {
-      stopRecording();
-    } else {
-      startRecording();
+  const handleMicClick = async () => {
+    const currentRecorder = recorderRef.current;
+    if (currentRecorder?.state === "recording") {
+      setVoiceState("waiting");
+      currentRecorder.stop();
+      return;
     }
-  };
+    if (voiceRequestRef.current) return;
+    if (!navigator.mediaDevices?.getUserMedia || !window.MediaRecorder) {
+      setVoiceStatus("Этот браузер не поддерживает запись с микрофона. Откройте локальный чат в Chrome.");
+      return;
+    }
 
-  const startRecording = () => {
+    const request = new AbortController();
+    voiceRequestRef.current = request;
+    setVoiceState("waiting");
+    setVoiceStatus("Ожидаю доступ к микрофону…");
+    let stream: MediaStream | undefined;
+    const reset = () => {
+      stream?.getTracks().forEach(track => track.stop());
+      if (voiceRequestRef.current === request) {
+        if (recordingTimer.current !== null) {
+          window.clearTimeout(recordingTimer.current);
+          recordingTimer.current = null;
+        }
+        recorderRef.current = null;
+        voiceRequestRef.current = null;
+        setVoiceState("idle");
+      }
+    };
+
     try {
-      const SpeechRecognition =
-        (window as any).SpeechRecognition ||
-        (window as any).webkitSpeechRecognition;
-
-      if (!SpeechRecognition) {
-        alert("Speech recognition не поддерживается вашим браузером!");
+      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (request.signal.aborted) {
+        reset();
         return;
       }
-
-      const recognition = new SpeechRecognition();
-      recognitionRef.current = recognition;
-
-      recognition.lang = "ru-RU";
-      recognition.interimResults = true;
-      recognition.continuous = false;
-
-      recognition.onstart = () => {
-        setIsRecording(true);
-        console.log("🎤 Recording started...");
+      const recorder = new MediaRecorder(stream);
+      recorderRef.current = recorder;
+      const chunks: Blob[] = [];
+      recorder.ondataavailable = event => {
+        if (event.data.size) chunks.push(event.data);
       };
-
-      recognition.onerror = (e: any) => {
-        console.error("Speech recognition error:", e);
-        stopRecording();
+      recorder.onerror = () => {
+        if (request.signal.aborted) return;
+        setVoiceStatus("Запись прервалась. Попробуйте ещё раз.");
+        request.abort();
+        reset();
       };
-
-      recognition.onend = () => {
-        console.log("Recording ended");
-        setIsRecording(false);
-      };
-
-      recognition.onresult = (event: any) => {
-        let transcript = "";
-        for (let i = event.resultIndex; i < event.results.length; i++) {
-          transcript += event.results[i][0].transcript;
+      recorder.onstop = async () => {
+        stream?.getTracks().forEach(track => track.stop());
+        if (request.signal.aborted) return;
+        setVoiceState("waiting");
+        setVoiceStatus("Распознаю запись…");
+        const audio = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type || "audio/webm" });
+        try {
+          const response = await fetch("http://127.0.0.1:8000/api/voice/transcribe", {
+            method: "POST",
+            headers: { "Content-Type": audio.type },
+            body: audio,
+            signal: request.signal,
+          });
+          const result = await response.json();
+          if (!response.ok) throw new Error(result.detail || "Распознавание недоступно. Попробуйте ещё раз.");
+          setInput(result.text);
+          setVoiceStatus("Текст готов. Проверьте его и нажмите «Отправить».");
+        } catch (error) {
+          if (!request.signal.aborted) {
+            setVoiceStatus(error instanceof Error && !(error instanceof TypeError)
+              ? error.message : "Не удалось связаться с локальным распознаванием.");
+          }
+        } finally {
+          reset();
         }
-        setInput(transcript);
       };
-
-      recognition.start();
-
-      recognition.onend = () => {
-        setIsRecording(false);
-        if (input.trim()) startStream();
-      };
+      recorder.start();
+      setVoiceState("recording");
+      setVoiceStatus("Идёт запись. Нажмите кнопку ещё раз, чтобы остановить.");
+      recordingTimer.current = window.setTimeout(() => {
+        if (recorder.state === "recording") recorder.stop();
+      }, 20000);
     } catch (error) {
-      console.error("Failed start recording:", error);
-      setIsRecording(false);
+      reset();
+      if (!request.signal.aborted) {
+        setVoiceStatus(error instanceof DOMException && error.name === "NotAllowedError"
+          ? "Разрешите доступ к микрофону в настройках браузера."
+          : "Не удалось начать запись. Проверьте микрофон.");
+      }
     }
-  };
-
-  const stopRecording = () => {
-    if (recognitionRef.current) {
-      recognitionRef.current.stop();
-    }
-    setIsRecording(false);
   };
 
   // авто-прокрутка
@@ -122,6 +153,14 @@ const ChatStream: React.FC = () => {
   useEffect(() => {
     return () => {
       eventSourceRef.current?.close();
+      const voiceRequest = voiceRequestRef.current;
+      voiceRequestRef.current = null;
+      voiceRequest?.abort();
+      if (recordingTimer.current !== null) window.clearTimeout(recordingTimer.current);
+      recordingTimer.current = null;
+      const recorder = recorderRef.current;
+      if (recorder?.state === "recording") recorder.stop();
+      recorder?.stream.getTracks().forEach(track => track.stop());
     };
   }, []);
 
@@ -133,8 +172,35 @@ const ChatStream: React.FC = () => {
     }
   };
 
+  const decidePayment = async (previewId: string, accept: boolean) => {
+    if (isStreaming || isMakingDecision || activePreview !== previewId) return;
+    setIsMakingDecision(true);
+    setDialog(prev => [...prev, { type: "user", text: accept ? "Да, отправить в симуляцию" : "Нет" }]);
+    try {
+      const response = await fetch(`http://127.0.0.1:8000/api/chat/payment/${previewId}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionId, accept }),
+      });
+      const result = await response.json();
+      setDialog(prev => [...prev, { type: "agent", text: result.text }]);
+      if (result.outcome === "retry") {
+        setRetryPreview(previewId);
+      } else if (response.ok || response.status === 409) {
+        setActivePreview(current => current === previewId ? null : current);
+      }
+    } catch {
+      setDialog(prev => [...prev, {
+        type: "agent",
+        text: "Ответ сервера не получен. Повторите действие из того же превью.",
+      }]);
+    } finally {
+      setIsMakingDecision(false);
+    }
+  };
+
   const startStream = () => {
-    if (!input.trim()) return;
+    if (!input.trim() || isStreaming || isMakingDecision) return;
 
     // Добавляем сообщение пользователя
     setDialog(prev => [...prev, { type: "user", text: input }]);
@@ -143,7 +209,11 @@ const ChatStream: React.FC = () => {
     setDialog(prev => [...prev, { type: "agent", text: "", json: null }]);
     setIsStreaming(true);
 
-    const url = `http://127.0.0.1:8000/api/chat/stream?prompt=${encodeURIComponent(input)}`;
+    const query = new URLSearchParams({ prompt: input, sessionId });
+    if (new URLSearchParams(window.location.search).get("demoFailure") === "true") {
+      query.set("demoFailure", "true");
+    }
+    const url = `http://127.0.0.1:8000/api/chat/stream?${query}`;
     const es = new EventSource(url);
     eventSourceRef.current = es;
 
@@ -155,6 +225,19 @@ const ChatStream: React.FC = () => {
       }
 
       const parsed = parseChunk(event.data);
+
+      if (parsed?.clearPaymentPreview) {
+        setActivePreview(null);
+        setRetryPreview(null);
+      }
+      if (parsed && typeof parsed.paymentPreview === "string") {
+        setActivePreview(parsed.paymentPreview);
+        setRetryPreview(null);
+        setDialog(prev => [...prev.slice(0, -1), {
+          type: "agent", text: parsed.text, paymentPreview: parsed.paymentPreview,
+        }]);
+        return;
+      }
 
       // Обработка сигнала завершения
       if (parsed && parsed.end) {
@@ -216,7 +299,7 @@ const ChatStream: React.FC = () => {
           const newDialog = [...prev];
           newDialog[newDialog.length - 1] = {
             ...last,
-            text: last.text + parsed.text
+            text: parsed.replaceText ? parsed.text : last.text + parsed.text
           };
           return newDialog;
         });
@@ -271,10 +354,23 @@ const ChatStream: React.FC = () => {
       );
     }
 
-    return <div className="agent">
+    const previewId = msg.paymentPreview;
+    return <div className="agent" key={i}>
       <div className="agent-avatar text">💡</div>
-      <div className="agent-text-card" key={i}>
+      <div className="agent-text-card">
         {msg.text}
+        {previewId && previewId === activePreview && (
+          <div className="clarification-options">
+            <button type="button" className="clarification-button" disabled={isStreaming || isMakingDecision}
+              onClick={() => void decidePayment(previewId, true)}>
+              {retryPreview === activePreview ? "Повторить отправку" : "Да, отправить в симуляцию"}
+            </button>
+            {retryPreview !== activePreview && (
+              <button type="button" className="clarification-button" disabled={isStreaming || isMakingDecision}
+                onClick={() => void decidePayment(previewId, false)}>Нет</button>
+            )}
+          </div>
+        )}
       </div>      
     </div>;
   };
@@ -297,18 +393,22 @@ const ChatStream: React.FC = () => {
           <button
             className="dashboard-button"
             onClick={isStreaming ? stopStream : startStream}
+            disabled={isMakingDecision || voiceState !== "idle"}
+            aria-label={isStreaming ? "Остановить ответ" : "Отправить"}
           >
             {isStreaming ? <span>■</span> : <span>➤</span>}
           </button>
           <button
-            className={`dashboard-button ${isRecording ? "recording" : ""}`}
-            onClick={handleMicClick}
-            disabled={isStreaming}
+            className={`dashboard-button ${voiceState === "recording" ? "recording" : ""}`}
+            onClick={() => void handleMicClick()}
+            disabled={isStreaming || isMakingDecision || voiceState === "waiting"}
+            aria-label={voiceState === "recording" ? "Остановить запись" : "Записать голосовую команду"}
           >
           🎤
           </button>
         </div>
       </div>
+      {voiceStatus && <p className="voice-status" role="status">{voiceStatus}</p>}
     </div>
   );
 };

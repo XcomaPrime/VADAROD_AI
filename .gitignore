@@ -12,6 +12,10 @@ dist
 dist-ssr
 *.local
 ollama/models
+/backend/models/Qwen3.5-4B-Q4_K_M/*.gguf
+/backend/models/whisper-base/
+/backend/data/
+__pycache__/
 
 # Editor directories and files
 .vscode/*

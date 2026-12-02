@@ -1,7 +1,6 @@
 import { defineConfig  } from 'vite';
 import react from '@vitejs/plugin-react-swc';
 import vitePluginImp from 'vite-plugin-imp';
-import { VitePWA } from 'vite-plugin-pwa';
 import viteCompression, { defineAlgorithm } from 'vite-plugin-compression2';
 import { constants as ZlibConstants } from "zlib"
 import path from 'path';

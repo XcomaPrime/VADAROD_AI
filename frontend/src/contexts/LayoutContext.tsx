@@ -1,10 +1,7 @@
 import { useLayoutSettings } from '@/hooks/useLayoutSettings';
 import { createContext, ReactNode, useContext } from 'react';
 
-interface LayoutContextType {
-  userMessage: string;
-  receiveMessage: string
-}
+type LayoutContextType = ReturnType<typeof useLayoutSettings>
 
 const LayoutContext = createContext<LayoutContextType | undefined>(undefined)
 
